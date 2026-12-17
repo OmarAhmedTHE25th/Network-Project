@@ -1,10 +1,12 @@
 """RJDAP worker client with queued dispatches and reliable result delivery."""
 
 import argparse
+import csv
 import datetime
 import hashlib
 import os
 import queue
+import random
 import socket
 import sys
 import threading
@@ -128,6 +130,9 @@ def parse_arguments(arguments):
     parser.add_argument("--max-retries", type=int, default=DEFAULT_MAX_RETRIES)
     parser.add_argument("--idle-timeout", type=float, default=DEFAULT_IDLE_TIMEOUT)
     parser.add_argument("--work-ms", type=float, default=0.0)
+    parser.add_argument("--drop-prob", type=float, default=0.0)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--crash-after", type=int)
     settings = parser.parse_args(arguments)
 
     settings.server_ip = settings.server_ip or settings.server_ip_pos or DEFAULT_SERVER_IP
@@ -150,6 +155,10 @@ def parse_arguments(arguments):
         parser.error("--idle-timeout must be greater than zero")
     if settings.work_ms < 0:
         parser.error("--work-ms cannot be negative")
+    if not 0.0 <= settings.drop_prob <= 1.0:
+        parser.error("--drop-prob must be between 0 and 1")
+    if settings.crash_after is not None and settings.crash_after < 1:
+        parser.error("--crash-after must be at least 1")
     return settings
 
 
@@ -163,6 +172,11 @@ class Worker:
         self.max_retries = settings.max_retries
         self.idle_timeout = settings.idle_timeout
         self.work_seconds = settings.work_ms / 1000.0
+        self.drop_prob = settings.drop_prob
+        self.crash_after = settings.crash_after
+        self.drop_random_out = random.Random(settings.seed)
+        self.drop_random_in = random.Random(settings.seed)
+        self.drop_lock = threading.Lock()
 
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.settimeout(0.2)
@@ -174,7 +188,18 @@ class Worker:
         self.pending_dispatches = deque()
         self.result_cache = OrderedDict()
         self.rto = RtoEstimator()
+        self.started_at = time.monotonic()
         self.last_dispatch_time = time.monotonic()
+        self.last_task_finished_at = self.started_at
+        self.task_metrics = OrderedDict()
+        self.metrics_lock = threading.Lock()
+        self.worker_idle_time = 0.0
+        self.duplicates_resent_from_cache = 0
+        self.summary_written = False
+        os.makedirs("results", exist_ok=True)
+        self.metrics_path = os.path.join(
+            "results", f"worker_{self.worker_id}_metrics.csv"
+        )
         self.receiver_thread = threading.Thread(
             target=self._receive_packets, name="worker-receiver", daemon=True
         )
@@ -193,6 +218,18 @@ class Worker:
         try:
             with self.send_lock:
                 sent_at = time.monotonic()
+                with self.drop_lock:
+                    drop_packet = self.drop_random_out.random() < self.drop_prob
+                if drop_packet:
+                    log(
+                        self.worker_id,
+                        "DROP SEND (software loss)",
+                        msg_type=msg_type.name,
+                        task_id=task_id,
+                        attempt_num=attempt_num,
+                        payload_len=len(payload),
+                    )
+                    return sent_at
                 self.sock.sendto(packet, self.server)
         except OSError as error:
             log(
@@ -253,6 +290,19 @@ class Worker:
                 )
                 continue
 
+            with self.drop_lock:
+                drop_packet = self.drop_random_in.random() < self.drop_prob
+            if drop_packet:
+                log(
+                    self.worker_id,
+                    "DROP RECV (software loss)",
+                    msg_type=header.msg_type.name,
+                    task_id=header.task_id,
+                    attempt_num=header.attempt_num,
+                    payload_len=header.payload_len,
+                )
+                continue
+
             log_packet(self.worker_id, "RECV", header)
             self.first_packet_event.set()
             self.packet_queue.put((header, payload, received_at))
@@ -271,7 +321,10 @@ class Worker:
             self._send_packet(
                 MessageType.WORKER_JOIN, payload=WORKER_JOIN_PAYLOAD
             )
-            if self.first_packet_event.wait(JOIN_RETRY_SECONDS):
+            wait_started = time.monotonic()
+            got_packet = self.first_packet_event.wait(JOIN_RETRY_SECONDS)
+            self._add_idle_time(time.monotonic() - wait_started)
+            if got_packet:
                 return True
             if time.monotonic() - self.last_dispatch_time >= self.idle_timeout:
                 log(
@@ -280,7 +333,94 @@ class Worker:
                     msg_type="WORKER_JOIN",
                 )
                 return False
-        return False
+
+    def _add_idle_time(self, elapsed):
+        with self.metrics_lock:
+            self.worker_idle_time += elapsed
+
+    def _wait_for_packet(self, timeout):
+        wait_started = time.monotonic()
+        try:
+            return self.packet_queue.get(timeout=timeout)
+        finally:
+            self._add_idle_time(time.monotonic() - wait_started)
+
+    def _write_metrics(self, append_summary=False):
+        os.makedirs(os.path.dirname(self.metrics_path), exist_ok=True)
+        fields = [
+            "task_id",
+            "attempts",
+            "rto_ms_at_send",
+            "rtt_ms",
+            "compute_ms",
+            "wait_for_task_ms",
+            "gave_up",
+        ]
+        with open(self.metrics_path, "w", newline="", encoding="utf-8") as metrics_file:
+            writer = csv.DictWriter(metrics_file, fieldnames=fields)
+            writer.writeheader()
+            for task_id, values in self.task_metrics.items():
+                row = {"task_id": task_id}
+                row.update(values)
+                writer.writerow(row)
+
+            if append_summary:
+                summary_fields = [
+                    "total_tasks",
+                    "total_retransmissions",
+                    "duplicates_resent_from_cache",
+                    "gave_up_count",
+                    "worker_idle_time_ms",
+                    "total_runtime_ms",
+                ]
+                writer.writerow({})
+                writer.writerow({"task_id": "SUMMARY"})
+                summary_writer = csv.DictWriter(
+                    metrics_file, fieldnames=summary_fields
+                )
+                summary_writer.writeheader()
+                summary_writer.writerow(self._make_summary())
+
+    def _make_summary(self):
+        total_attempts = sum(
+            values["attempts"] for values in self.task_metrics.values()
+        )
+        gave_up_count = sum(
+            values["gave_up"] for values in self.task_metrics.values()
+        )
+        runtime_ms = (time.monotonic() - self.started_at) * 1000
+        return {
+            "total_tasks": len(self.task_metrics),
+            "total_retransmissions": max(0, total_attempts - len(self.task_metrics)),
+            "duplicates_resent_from_cache": self.duplicates_resent_from_cache,
+            "gave_up_count": gave_up_count,
+            "worker_idle_time_ms": round(self.worker_idle_time * 1000, 1),
+            "total_runtime_ms": round(runtime_ms, 1),
+        }
+
+    def _finish(self):
+        if self.summary_written:
+            return
+        self.summary_written = True
+        summary = self._make_summary()
+        log(
+            self.worker_id,
+            "FINAL SUMMARY "
+            + " ".join(f"{key}={value}" for key, value in summary.items()),
+            msg_type="SUMMARY",
+        )
+        self._write_metrics(append_summary=True)
+
+    def _crash_if_requested(self):
+        if self.crash_after is not None and len(self.task_metrics) >= self.crash_after:
+            log(
+                self.worker_id,
+                f"Hard exit requested after {self.crash_after} completed tasks",
+                msg_type="CRASH",
+            )
+            self._write_metrics()
+            sys.stdout.flush()
+            os._exit(1)
 
     def _remember_result(self, task_id, result):
         self.result_cache[task_id] = {"result": result, "last_attempt": 0}
@@ -303,7 +443,7 @@ class Worker:
                 )
                 self.stop_event.set()
             else:
-                self.pending_dispatches.append((header, payload))
+                self.pending_dispatches.append((header, payload, received_at))
         elif header.msg_type == MessageType.ACK_RESULT:
             log(
                 self.worker_id,
@@ -375,6 +515,7 @@ class Worker:
     def _deliver_result(self, task_id, cached_result):
         """Retry one result sequence, updating its cached attempt number."""
         result_payload = cached_result["result"].encode("utf-8")
+        metrics = self.task_metrics[task_id]
         prior_attempt = cached_result["last_attempt"]
         allowed_attempts = min(self.max_retries, 255 - prior_attempt)
         if allowed_attempts <= 0:
@@ -389,9 +530,14 @@ class Worker:
             return False
 
         timeout = self.rto.timeout
+        if metrics["rto_ms_at_send"] == "":
+            metrics["rto_ms_at_send"] = round(timeout * 1000, 1)
         retransmitted = False
         for sequence_attempt in range(allowed_attempts):
             attempt_num = prior_attempt + sequence_attempt + 1
+            metrics["attempts"] += 1
+            if metrics["attempts"] > 1:
+                retransmitted = True
             sent_at = self._send_packet(
                 MessageType.TASK_RESULT,
                 task_id=task_id,
@@ -416,8 +562,9 @@ class Worker:
                 ),
             )
             if acknowledged:
-                if rtt_sample is not None:
+                if rtt_sample is not None and not retransmitted:
                     self.rto.add_sample(rtt_sample)
+                    metrics["rtt_ms"] = round(rtt_sample * 1000, 1)
                     log(
                         self.worker_id,
                         f"RTT sample={rtt_sample * 1000:.1f}ms "
@@ -427,6 +574,8 @@ class Worker:
                         attempt_num=attempt_num,
                         payload_len=0,
                     )
+                metrics["gave_up"] = 0
+                self._write_metrics()
                 return True
 
             if self.stop_event.is_set():
@@ -452,12 +601,15 @@ class Worker:
             attempt_num=cached_result["last_attempt"],
             payload_len=len(result_payload),
         )
+        metrics["gave_up"] = 1
+        self._write_metrics()
         return False
 
-    def _process_dispatch(self, header, payload):
+    def _process_dispatch(self, header, payload, received_at):
         cached_result = self.result_cache.get(header.task_id)
         if cached_result is not None:
             self.result_cache.move_to_end(header.task_id)
+            self.duplicates_resent_from_cache += 1
             log(
                 self.worker_id,
                 "Duplicate TASK_DISPATCH; resending cached result",
@@ -471,13 +623,27 @@ class Worker:
                 self._deliver_result(header.task_id, cached_result)
             finally:
                 self.busy_event.clear()
+                self.last_task_finished_at = time.monotonic()
             return
 
         self.busy_event.set()
         try:
+            compute_started = time.monotonic()
             if self.work_seconds:
                 time.sleep(self.work_seconds)
             result = parse_task(payload)
+            compute_ms = (time.monotonic() - compute_started) * 1000
+            wait_for_task_ms = max(
+                0.0, (received_at - self.last_task_finished_at) * 1000
+            )
+            self.task_metrics[header.task_id] = {
+                "attempts": 0,
+                "rto_ms_at_send": "",
+                "rtt_ms": "",
+                "compute_ms": round(compute_ms, 1),
+                "wait_for_task_ms": round(wait_for_task_ms, 1),
+                "gave_up": 0,
+            }
             self._remember_result(header.task_id, result)
             log(
                 self.worker_id,
@@ -488,6 +654,8 @@ class Worker:
                 payload_len=len(result.encode("utf-8")),
             )
             self._deliver_result(header.task_id, self.result_cache[header.task_id])
+            self.last_task_finished_at = time.monotonic()
+            self._crash_if_requested()
         finally:
             self.busy_event.clear()
 
@@ -500,8 +668,8 @@ class Worker:
 
             while not self.stop_event.is_set():
                 if self.pending_dispatches:
-                    header, payload = self.pending_dispatches.popleft()
-                    self._process_dispatch(header, payload)
+                    header, payload, received_at = self.pending_dispatches.popleft()
+                    self._process_dispatch(header, payload, received_at)
                     continue
 
                 if time.monotonic() - self.last_dispatch_time >= self.idle_timeout:
@@ -522,7 +690,7 @@ class Worker:
                     max(0.0, self.idle_timeout - (time.monotonic() - self.last_dispatch_time)),
                 )
                 try:
-                    packet = self.packet_queue.get(timeout=wait_time)
+                    packet = self._wait_for_packet(wait_time)
                 except queue.Empty:
                     continue
                 self._route_packet(packet)
@@ -533,6 +701,7 @@ class Worker:
             self.receiver_thread.join(timeout=1.0)
             self.heartbeat_thread.join(timeout=1.0)
             self.sock.close()
+            self._finish()
 
 
 def main():
