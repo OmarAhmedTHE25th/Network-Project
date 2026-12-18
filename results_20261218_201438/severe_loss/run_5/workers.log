@@ -1,0 +1,8 @@
+Started worker 1 (pid=1674)
+Started worker 2 (pid=1675)
+Started worker 3 (pid=1676)
+Started worker 4 (pid=1677)
+Worker 1: [2026-12-18 20:19:34.069] msg_type=SUMMARY task_id=- attempt_num=- payload_len=- FINAL SUMMARY total_tasks=243 total_retransmissions=49 duplicates_resent_from_cache=0 gave_up_count=0 worker_idle_time_ms=28064.162 ack_wait_ms=6720.060 total_runtime_ms=41745.583
+Worker 2: [2026-12-18 20:19:34.068] msg_type=SUMMARY task_id=- attempt_num=- payload_len=- FINAL SUMMARY total_tasks=262 total_retransmissions=62 duplicates_resent_from_cache=0 gave_up_count=0 worker_idle_time_ms=27643.007 ack_wait_ms=7926.085 total_runtime_ms=41744.054
+Worker 3: [2026-12-18 20:19:34.069] msg_type=SUMMARY task_id=- attempt_num=- payload_len=- FINAL SUMMARY total_tasks=260 total_retransmissions=50 duplicates_resent_from_cache=0 gave_up_count=0 worker_idle_time_ms=28187.927 ack_wait_ms=6313.703 total_runtime_ms=41745.642
+Worker 4: [2026-12-18 20:19:34.068] msg_type=SUMMARY task_id=- attempt_num=- payload_len=- FINAL SUMMARY total_tasks=235 total_retransmissions=43 duplicates_resent_from_cache=0 gave_up_count=0 worker_idle_time_ms=29613.300 ack_wait_ms=5005.292 total_runtime_ms=41743.914
