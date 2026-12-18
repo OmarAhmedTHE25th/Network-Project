@@ -1,0 +1,8 @@
+Started worker 1 (pid=1435)
+Started worker 2 (pid=1436)
+Started worker 3 (pid=1437)
+Started worker 4 (pid=1438)
+Worker 1: stopped by --kill-after 3 tasks
+Worker 2: [2026-12-18 20:15:46.840] msg_type=SUMMARY task_id=- attempt_num=- payload_len=- FINAL SUMMARY total_tasks=333 total_retransmissions=0 duplicates_resent_from_cache=0 gave_up_count=0 worker_idle_time_ms=10.507 ack_wait_ms=146.491 total_runtime_ms=7156.324
+Worker 3: [2026-12-18 20:15:46.840] msg_type=SUMMARY task_id=- attempt_num=- payload_len=- FINAL SUMMARY total_tasks=332 total_retransmissions=0 duplicates_resent_from_cache=0 gave_up_count=0 worker_idle_time_ms=13.354 ack_wait_ms=145.842 total_runtime_ms=7156.262
+Worker 4: [2026-12-18 20:15:46.840] msg_type=SUMMARY task_id=- attempt_num=- payload_len=- FINAL SUMMARY total_tasks=332 total_retransmissions=0 duplicates_resent_from_cache=0 gave_up_count=0 worker_idle_time_ms=15.122 ack_wait_ms=143.769 total_runtime_ms=7156.143
