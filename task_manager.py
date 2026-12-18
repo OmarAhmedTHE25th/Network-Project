@@ -1,79 +1,196 @@
 """
 task_manager.py
-Handles task queuing, state tracking, and duplicate result suppression.
+Handles the 1,000-task queue lifecycle, timeout reassignment,
+exactly-once duplicate result suppression, and live metrics.
 Role 2: Server Task Queue & Duplicate Suppression
 """
 
-import time
+from collections import deque
+from dataclasses import dataclass
 from enum import Enum
-from typing import Optional, Tuple, Dict, Set
+import json
+import random
+import time
+from typing import Deque, Dict, List, Optional, Set, Tuple
+
+from protocol import MAX_PAYLOAD_SIZE
+
+DEFAULT_TASK_COUNT = 1000
+DEFAULT_TIMEOUT_SEC = 0.2  # 200 ms server reassignment window
+DEFAULT_SEED = 42
 
 
 class TaskStatus(Enum):
     PENDING = "PENDING"
-    IN_FLIGHT = "IN_FLIGHT"
+    DISPATCHED = "DISPATCHED"
     COMPLETED = "COMPLETED"
 
 
+@dataclass
 class Task:
-    def __init__(self, task_id: int, payload: bytes):
-        self.task_id = task_id
-        self.payload = payload
-        self.status = TaskStatus.PENDING
-        self.assigned_worker: Optional[int] = None
-        self.dispatch_time: Optional[float] = None
-        self.result: Optional[bytes] = None
+    task_id: int
+    payload: bytes
+    status: TaskStatus = TaskStatus.PENDING
+    worker_id: Optional[int] = None
+    attempt_num: int = 0
+    dispatch_time: Optional[float] = None
+    result: Optional[bytes] = None
 
 
 class TaskManager:
-    def __init__(self):
+    def __init__(self, timeout_sec: float = DEFAULT_TIMEOUT_SEC):
+        self.timeout_sec = timeout_sec
         self.tasks: Dict[int, Task] = {}
+        self.pending_queue: Deque[int] = deque()
+        self.dispatched_task_ids: Set[int] = set()
         self.completed_task_ids: Set[int] = set()
 
+        # Live metrics for the server loop and CSV logger
+        self.reassigned_task_count: int = 0
+        self.duplicate_results_dropped: int = 0
+
     def add_task(self, task_id: int, payload: bytes) -> None:
-        """Register a new task in the queue."""
-        self.tasks[task_id] = Task(task_id, payload)
+        """Register a new task in the queue after enforcing the 512-byte UDP limit."""
+        if len(payload) > MAX_PAYLOAD_SIZE:
+            raise ValueError(
+                f"Task {task_id} payload exceeds {MAX_PAYLOAD_SIZE} bytes ({len(payload)} bytes)"
+            )
+        if task_id in self.tasks:
+            raise ValueError(f"Task {task_id} already exists")
 
-    def load_dummy_tasks(self, count: int = 5) -> None:
-        """Helper to quickly seed tasks for Phase 1 testing."""
-        for i in range(1, count + 1):
-            self.add_task(i, f"dummy_payload_for_task_{i}".encode("utf-8"))
+        self.tasks[task_id] = Task(task_id=task_id, payload=payload)
+        self.pending_queue.append(task_id)
 
-    def get_next_pending_task(self, worker_id: int) -> Optional[Tuple[int, bytes]]:
+    def load_tasks(
+        self,
+        count: int = DEFAULT_TASK_COUNT,
+        seed: int = DEFAULT_SEED,
+        range_size: int = 500,
+        target_prefix: str = "00",
+    ) -> None:
         """
-        Fetches the next available task and marks it IN_FLIGHT.
-        Returns (task_id, payload) or None if no tasks are pending.
+        Populate the queue with deterministic hash-range compute tasks.
+        Each payload is compact JSON that fits well within the 512-byte UDP limit.
         """
-        for task in self.tasks.values():
-            if task.status == TaskStatus.PENDING:
-                task.status = TaskStatus.IN_FLIGHT
-                task.assigned_worker = worker_id
-                task.dispatch_time = time.time()
-                return task.task_id, task.payload
+        rng = random.Random(seed)
+        for task_id in range(1, count + 1):
+            start = (task_id - 1) * range_size
+            end = start + range_size
+            task_seed = rng.randint(1, 1_000_000)
+            payload = json.dumps(
+                {
+                    "type": "hash_search",
+                    "seed": task_seed,
+                    "start": start,
+                    "end": end,
+                    "prefix": target_prefix,
+                },
+                separators=(",", ":"),
+            ).encode("utf-8")
+            self.add_task(task_id, payload)
+
+    def get_next_pending_task(
+        self, worker_id: int, now: Optional[float] = None
+    ) -> Optional[Task]:
+        """
+        Pop the next Pending task, mark it Dispatched, record ownership and
+        dispatch timestamp, and return the Task (or None if none are pending).
+        """
+        current_time = time.monotonic() if now is None else now
+        while self.pending_queue:
+            task_id = self.pending_queue.popleft()
+            task = self.tasks[task_id]
+            if task.status != TaskStatus.PENDING:
+                continue
+
+            task.status = TaskStatus.DISPATCHED
+            task.worker_id = worker_id
+            task.dispatch_time = current_time
+            self.dispatched_task_ids.add(task_id)
+            return task
+
         return None
 
-    def process_result(self, task_id: int, result_payload: bytes) -> bool:
+    def process_result(
+        self,
+        task_id: int,
+        result_payload: bytes,
+        worker_id: Optional[int] = None,
+    ) -> Tuple[bool, bool]:
         """
-        Records the result of a task.
+        Record a task result with exactly-once duplicate suppression.
 
-        Duplicate Suppression:
-        - If task_id is already in completed_task_ids, return False (duplicate detected).
-        - If new, record result, mark COMPLETED, and return True.
+        Returns (accepted, should_ack):
+        - (True, True)  : New result recorded; task marked Completed; send ACK_RESULT.
+        - (False, True) : Duplicate result for an already Completed task; ignored,
+                          duplicate_results_dropped incremented; still resend ACK_RESULT.
+        - (False, False): Unknown task_id; ignored and do not ACK.
         """
+        task = self.tasks.get(task_id)
+        if task is None:
+            return False, False
+
         if task_id in self.completed_task_ids:
-            # Duplicate result received (e.g. retransmitted by worker)
-            return False
+            self.duplicate_results_dropped += 1
+            return False, True
 
-        if task_id in self.tasks:
+        task.status = TaskStatus.COMPLETED
+        task.result = result_payload
+        if worker_id is not None:
+            task.worker_id = worker_id
+        self.dispatched_task_ids.discard(task_id)
+        self.completed_task_ids.add(task_id)
+        return True, True
+
+    def check_timeouts(self, now: Optional[float] = None) -> List[int]:
+        """
+        Scan Dispatched tasks whose timer exceeded timeout_sec.
+        Flip timed-out tasks back to Pending (at the front of the queue),
+        bump Attempt_Num, and increment reassigned_task_count.
+
+        Returns the list of timed-out task IDs.
+        """
+        current_time = time.monotonic() if now is None else now
+        timed_out_ids: List[int] = []
+
+        for task_id in list(self.dispatched_task_ids):
             task = self.tasks[task_id]
-            task.status = TaskStatus.COMPLETED
-            task.result = result_payload
-            self.completed_task_ids.add(task_id)
-            return True
+            if (
+                task.status == TaskStatus.DISPATCHED
+                and task.dispatch_time is not None
+                and (current_time - task.dispatch_time) >= self.timeout_sec
+            ):
+                task.status = TaskStatus.PENDING
+                task.worker_id = None
+                task.dispatch_time = None
+                task.attempt_num = min(task.attempt_num + 1, 255)
+                self.dispatched_task_ids.remove(task_id)
+                self.pending_queue.appendleft(task_id)
+                self.reassigned_task_count += 1
+                timed_out_ids.append(task_id)
 
-        # Unknown task
-        return False
+        return timed_out_ids
+
+    @property
+    def remaining_tasks(self) -> int:
+        """Number of tasks not yet Completed."""
+        return len(self.tasks) - len(self.completed_task_ids)
 
     def all_completed(self) -> bool:
-        """Returns True if every loaded task has been completed."""
-        return len(self.completed_task_ids) == len(self.tasks) and len(self.tasks) > 0
+        """Return True if every loaded task has been completed."""
+        return len(self.tasks) > 0 and len(self.completed_task_ids) == len(self.tasks)
+
+    def get_stats(self) -> Dict[str, int]:
+        """Return live task queue and reliability counters for logging / CSV output."""
+        completed = len(self.completed_task_ids)
+        dispatched = len(self.dispatched_task_ids)
+        total = len(self.tasks)
+        return {
+            "total_tasks": total,
+            "completed_tasks": completed,
+            "dispatched_tasks": dispatched,
+            "pending_tasks": total - completed - dispatched,
+            "remaining_tasks": total - completed,
+            "reassigned_task_count": self.reassigned_task_count,
+            "duplicate_results_dropped": self.duplicate_results_dropped,
+        }
