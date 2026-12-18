@@ -152,6 +152,7 @@ class WorkerUdpTests(unittest.TestCase):
         return {
             "returncode": process.returncode,
             "output": worker_output,
+            "stderr": process.stderr,
             "completed": state["completed"],
             "result_attempts": state["result_attempts"],
             "result_payloads": state["result_payloads"],
@@ -165,7 +166,7 @@ class WorkerUdpTests(unittest.TestCase):
         }
 
     def assert_all_tasks_completed_once(self, result):
-        self.assertEqual(result["returncode"], 0, result["output"])
+        self.assertEqual(result["returncode"], 0, result["output"] + result["stderr"])
         self.assertFalse(result["errors"], result["errors"])
         self.assertEqual(len(result["completed"]), TASK_COUNT)
         self.assertEqual(result["computed"], TASK_COUNT, result["output"])
