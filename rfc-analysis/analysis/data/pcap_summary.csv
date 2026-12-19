@@ -1,0 +1,9 @@
+scenario,run,pcap_file,pcap_version,capture_duration_s,total_rjdap_pkts,bad_pkts,worker_join_pkts,heartbeat_pkts,task_dispatch_pkts,task_result_attempt1_pkts,task_result_retry_pkts,task_result_total_pkts,ack_result_pkts,rjdap_header_bytes,rjdap_payload_bytes,rjdap_udp_bytes,wire_frame_bytes,signaling_udp_bytes,header_overhead_pct,signaling_overhead_pct
+baseline,1,baseline_run1.pcap,2.4,4.325,2697,0,4,16,895,891,0,891,891,48546,15816,64362,177636,16462,75.43,25.58
+baseline,2,baseline_run2.pcap,2.4,4.307,2688,0,4,16,892,888,0,888,888,48384,15762,64146,177042,16408,75.43,25.58
+worker_crash,1,worker_crash_run1.pcap,2.4,6.332,2816,0,4,18,934,930,0,930,930,50688,16527,67215,185487,17208,75.41,25.6
+worker_crash,2,worker_crash_run2.pcap,2.4,6.328,2780,0,4,18,922,918,0,918,918,50040,16311,66351,183111,16992,75.42,25.61
+severe_loss,1,severe_loss_run1.pcap,2.4,41.234,3272,0,4,145,1000,898,225,1123,1000,58896,19350,78246,215670,21262,75.27,27.17
+severe_loss,2,severe_loss_run2.pcap,2.4,33.182,3230,0,4,121,1000,904,201,1105,1000,58140,19104,77244,212904,20734,75.27,26.84
+delayed_acks,1,delayed_acks_run1.pcap,2.4,80.935,5328,0,4,320,1004,1000,1000,2000,2000,95904,27855,123759,347535,43112,77.49,34.84
+delayed_acks,2,delayed_acks_run2.pcap,2.4,83.002,5332,0,4,328,1000,1000,1000,2000,2000,95976,27887,123863,347807,43288,77.49,34.95
