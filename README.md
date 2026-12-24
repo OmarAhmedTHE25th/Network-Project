@@ -1,5 +1,5 @@
 # CSE361 — Computer Networks Major Task (Fall 2026)
-### Project 2: RJDAP (Reliable Job Dispatch & Aggregation Protocol) — Phase 1 & 2
+### Project 2: RJDAP (Reliable Job Dispatch & Aggregation Protocol) 
 
 
 
@@ -10,8 +10,8 @@ Team Members:
 - Zyad Senousy (23P0139)
 - Mohamed Amr Nady (24P0477)
 
-Demo Video Link (5-Minute Walkthrough):
-https://drive.google.com/file/d/1vj3QFIOKCD_ijq8Of1PhjH5vRLTmkXws/view?usp=sharing
+Demo Video Link:
+https://drive.google.com/file/d/14cq0d-UiGhicM93jtcteEgzy4XjyrP86/view
 
 --------------------------------------------------------------------------------
 1. Prerequisites & Environment
