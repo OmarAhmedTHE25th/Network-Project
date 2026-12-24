@@ -1,5 +1,5 @@
 # CSE361 — Computer Networks Major Task (Fall 2026)
-### Project 2: RJDAP (Reliable Job Dispatch & Aggregation Protocol) — Phase 1
+### Project 2: RJDAP (Reliable Job Dispatch & Aggregation Protocol) — Phase 1 & 2
 
 
 
@@ -23,17 +23,19 @@ https://drive.google.com/file/d/1vj3QFIOKCD_ijq8Of1PhjH5vRLTmkXws/view?usp=shari
 --------------------------------------------------------------------------------
 2. Repository Structure
 --------------------------------------------------------------------------------
-- protocol.py      : Binary wire framing, 18-byte big-endian header packing/unpacking,
-                     and IEEE 802.3 CRC32 checksum validation.
-- task_manager.py  : Server-side task queue lifecycle (PENDING -> IN_FLIGHT ->
-                     COMPLETED) and duplicate result suppression.
-- mock_server.py   : Phase 1 UDP server prototype supporting normal task dispatch
-                     and network fault injection flags.
-- worker.py        : UDP worker client with WORKER_JOIN handshake and stop-and-wait
-                     ARQ retransmission (200ms timeout, max 5 attempts).
-- run_baseline.py  : Automated Phase 1 local baseline test script (launches server
-                     and worker, captures logs, and validates packet exchange).
-- README.md        : Internal developer documentation for protocol.py and task_manager.py.
+- protocol.py      : Binary wire framing (18-byte header), IEEE 802.3 CRC32 checksum, 
+                     and message type definitions (JOIN, HEARTBEAT, DISPATCH, RESULT, ACK).
+- task_manager.py  : Server-side task state machine (PENDING -> IN_FLIGHT -> COMPLETED)
+                     with timeout tracking and duplicate suppression.
+- mock_server.py   : Phase 2 UDP server supporting multiple concurrent workers,
+                     dynamic task generation, and fault injection.
+- worker.py        : UDP worker client with WORKER_JOIN handshake, adaptive RTO 
+                     estimation, heartbeat signaling, and metrics collection.
+- run_workers.py   : Orchestration script to launch multiple worker instances locally.
+- run_experiments.sh: Bash script to automate Phase 2 scenarios using Linux netem 
+                     (loss, delay) and process-level fault injection (crashes).
+- run_baseline.py  : Automated Phase 1 legacy baseline test script.
+- README.md        : Project documentation and execution guide.
 
 --------------------------------------------------------------------------------
 3. How to Run Locally
@@ -66,3 +68,33 @@ Optional fault-injection flags for testing reliability in Terminal 1:
 Terminal 2 (Start the Worker):
     python worker.py [worker_id] [server_ip] [server_port]
     # Default: python worker.py 1 127.0.0.1 5005
+
+Option C — Multi-Worker Execution (Phase 2):
+To simulate a cluster of workers:
+
+    python run_workers.py --server-ip 127.0.0.1 --server-port 5005
+
+--------------------------------------------------------------------------------
+4. Phase 2 Features & Experiments
+--------------------------------------------------------------------------------
+Phase 2 introduces advanced reliability and performance features:
+
+- Adaptive RTO: Workers implement Karn's Algorithm and Jacobson’s RTT estimation
+  to dynamically adjust retransmission timeouts based on network conditions.
+- Heartbeats: Active workers send periodic HEARTBEAT packets to maintain their 
+  session on the server, allowing the server to detect and reclaim tasks from 
+  silent/crashed workers.
+- Multi-Worker Support: The system is tested with 4+ concurrent workers, 
+  ensuring proper task distribution and result aggregation.
+- Automated Experiments: `run_experiments.sh` (requires Linux/WSL2 with `tc`) 
+  automates the following scenarios:
+    1. Baseline: Optimal conditions, no loss/delay.
+    2. Worker Crash: Forces a worker to exit mid-task to verify task reclamation.
+    3. Severe Loss: 10% packet loss via netem.
+    4. Delayed ACKs: 150ms network delay to test adaptive RTO.
+
+To run the full experiment suite:
+    ./run_experiments.sh
+
+Results are saved in timestamped directories (e.g., `results_20261224_.../`) 
+including PCAPs, server/worker logs, and metrics.
