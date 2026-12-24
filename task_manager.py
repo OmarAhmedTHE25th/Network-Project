@@ -73,6 +73,7 @@ class TaskManager:
         Each payload is compact JSON that fits well within the 512-byte UDP limit.
         """
         rng = random.Random(seed)
+        # Generates deterministic hash-search tasks; enqueues compact JSON payloads
         for task_id in range(1, count + 1):
             start = (task_id - 1) * range_size
             end = start + range_size
@@ -118,13 +119,17 @@ class TaskManager:
         worker_id: Optional[int] = None,
     ) -> Tuple[bool, bool]:
         """
-        Record a task result with exactly-once duplicate suppression.
+        Record a task result and mark the task as completed when the task is known and
+        has not yet been completed.
 
-        Returns (accepted, should_ack):
-        - (True, True)  : New result recorded; task marked Completed; send ACK_RESULT.
-        - (False, True) : Duplicate result for an already Completed task; ignored,
-                          duplicate_results_dropped incremented; still resend ACK_RESULT.
-        - (False, False): Unknown task_id; ignored and do not ACK.
+        Duplicate results are ignored while still being reported as belonging to a
+        known task. Unknown task identifiers are ignored and reported as not found.
+
+        :param task_id: Identifier of the task whose result should be processed.
+        :param result_payload: Serialized result data to store for the task.
+        :param worker_id: Optional identifier of the worker that produced the result.
+        :return: A pair containing whether the result was newly recorded and whether
+            the task identifier was known.
         """
         task = self.tasks.get(task_id)
         if task is None:
@@ -155,6 +160,7 @@ class TaskManager:
 
         for task_id in list(self.dispatched_task_ids):
             task = self.tasks[task_id]
+            # Reassigns expired tasks to pending queue; increments attempt count
             if (
                 task.status == TaskStatus.DISPATCHED
                 and task.dispatch_time is not None
@@ -178,7 +184,7 @@ class TaskManager:
 
     def all_completed(self) -> bool:
         """Return True if every loaded task has been completed."""
-        return len(self.tasks) > 0 and len(self.completed_task_ids) == len(self.tasks)
+        return 0 < len(self.tasks) == len(self.completed_task_ids)
 
     def get_stats(self) -> Dict[str, int]:
         """Return live task queue and reliability counters for logging / CSV output."""
