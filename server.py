@@ -7,11 +7,9 @@ import random
 import socket
 import sys
 import time
-from collections import deque
 
 from protocol import MessageType, ProtocolError, pack_message, unpack_message
 from task_manager import TaskManager, TaskStatus
-
 
 SERVER_IP = "127.0.0.1"
 SERVER_PORT = 5005
@@ -84,6 +82,7 @@ def send_packet(
 
 
 def main(arguments=None):
+    """Orchestrates task distribution, result processing, and lifecycle management"""
     settings = parse_arguments(sys.argv[1:] if arguments is None else arguments)
     server_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     server_socket.settimeout(0.1)
@@ -103,7 +102,7 @@ def main(arguments=None):
     last_result_at = None
     last_status_log = time.monotonic()
 
-    def send_dispatch(worker_id, task, reset_timeout=True):
+    def send_dispatch(worker_id, task):
         address = workers[worker_id]
         send_packet(
             server_socket,
@@ -124,6 +123,7 @@ def main(arguments=None):
 
     def dispatch_to_worker(worker_id, resend_active=False):
         active_task_id = active_task_by_worker.get(worker_id)
+        # Validates existing worker task; clears stale assignment if invalid
         if active_task_id is not None:
             active_task = tm.tasks.get(active_task_id)
             if (
@@ -132,7 +132,7 @@ def main(arguments=None):
                 and active_task.worker_id == worker_id
             ):
                 if resend_active:
-                    send_dispatch(worker_id, active_task, reset_timeout=False)
+                    send_dispatch(worker_id, active_task)
                 return
             del active_task_by_worker[worker_id]
 
@@ -143,9 +143,6 @@ def main(arguments=None):
     def requeue_expired_tasks():
         timed_out_ids = tm.check_timeouts()
         for task_id in timed_out_ids:
-            # We don't need to manually update task status, TaskManager did it.
-            # But we might want to log it if the original mock_server did.
-            # The original mock_server logged REASSIGN here.
             log(
                 f"REASSIGN task_id={task_id} timeout={settings.task_timeout:g}s"
             )
@@ -179,8 +176,7 @@ def main(arguments=None):
             f"Listening on {settings.server_ip}:{settings.server_port} "
             f"tasks={settings.tasks}"
         )
-        print(f"DEBUG: Bound to {settings.server_ip}:{settings.server_port}", file=sys.stderr)
-
+        # Orchestrates task lifecycle, worker communication, and graceful shutdown logic
         while not shutdown_sent:
             requeue_expired_tasks()
             now = time.monotonic()
@@ -195,6 +191,7 @@ def main(arguments=None):
                 last_status_log = now
 
             if all_tasks_completed:
+                # Triggers shutdown sequence based on completion and configuration
                 if settings.never_ack:
                     if last_result_at is not None and now - last_result_at >= 2.2:
                         send_shutdown_sentinels()
@@ -206,7 +203,6 @@ def main(arguments=None):
 
             try:
                 data, address = server_socket.recvfrom(1024)
-                print(f"DEBUG: received {len(data)} bytes from {address}", file=sys.stderr)
             except socket.timeout:
                 continue
             except ConnectionResetError as error:
@@ -277,6 +273,7 @@ def main(arguments=None):
                 log(f"IGNORE TASK_RESULT unknown_task_id={header.task_id}")
                 continue
 
+            # Logs unique task results or identifies duplicate submissions
             if newly_recorded:
                 if active_task_by_worker.get(worker_id) == header.task_id:
                     del active_task_by_worker[worker_id]

@@ -9,6 +9,7 @@ from task_manager import TaskManager, TaskStatus
 
 class TestTaskManager(unittest.TestCase):
     def test_load_1000_tasks_deterministic_and_within_mtu(self):
+        """Verifies task generation, consistency, and protocol serialization compatibility"""
         tm1 = TaskManager()
         tm1.load_tasks(count=1000, seed=42)
 
@@ -19,6 +20,7 @@ class TestTaskManager(unittest.TestCase):
         self.assertEqual(tm1.remaining_tasks, 1000)
         self.assertFalse(tm1.all_completed())
 
+        # Validates deterministic task state and payload constraints
         for task_id in range(1, 1001):
             t1 = tm1.tasks[task_id]
             t2 = tm2.tasks[task_id]
@@ -56,6 +58,7 @@ class TestTaskManager(unittest.TestCase):
             tm.add_task(1, b"duplicate")
 
     def test_duplicate_suppression_exactly_once(self):
+        """Validates idempotent task processing and duplicate result suppression"""
         tm = TaskManager()
         tm.load_tasks(count=2)
 
@@ -83,6 +86,7 @@ class TestTaskManager(unittest.TestCase):
         self.assertEqual(tm.duplicate_results_dropped, 1)
 
     def test_timeout_reassignment_and_attempt_num(self):
+        """Verifies timeout-based task reassignment and retry state management"""
         tm = TaskManager(timeout_sec=0.2)
         tm.load_tasks(count=3)
 
@@ -123,6 +127,7 @@ class TestTaskManager(unittest.TestCase):
         self.assertEqual(next_task.task_id, 2)
 
     def test_full_1000_task_run_stats(self):
+        """Validates task lifecycle, timeout handling, and final execution statistics"""
         tm = TaskManager(timeout_sec=0.2)
         tm.load_tasks(count=1000)
 
