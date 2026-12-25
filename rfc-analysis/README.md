@@ -13,9 +13,13 @@ rfc-analysis/
 │   ├── data/                        # Generated CSV datasets & decoded PCAP excerpts
 │   └── plots/                       # 6 plots (300 DPI PNG + vector SVG)
 └── mini-rfc/
-    ├── main.typ                     # RJDAP v1 Mini-RFC (Sections 1–7 + PCAP Appendix)
+    ├── main.typ                     # RJDAP v1 Final Mini-RFC (Sections 1–9 + PCAP Appendix)
+    ├── report.typ                   # RJDAP v1 Technical Report (evaluation, plots, variance)
+    ├── slides.typ                   # RJDAP v1 Presentation (10 slides, 16:9)
     ├── style.typ                    # Template styling (@preview/rubber-article:0.5.2 + pelermaid)
-    └── RJDAP_Mini-RFC.pdf           # Compiled Mini-RFC
+    ├── RJDAP_Mini-RFC.pdf           # Compiled Final Mini-RFC (5–8 pages)
+    ├── RJDAP_Technical_Report.pdf   # Compiled Technical Report (6–8 pages)
+    └── RJDAP_Presentation.pdf       # Compiled Presentation (8–10 slides)
 ```
 
 ## Phase 2 Analysis & Plotting
@@ -26,12 +30,14 @@ Run from repository root using `uv` (requires no manual virtualenv setup):
 uv run --with matplotlib --with numpy python rfc-analysis/analysis/analyze_experiments.py
 ```
 
-Reads all 20 runs and 8 `.pcap` traces under `results_20261218_201438/` and outputs CSVs to `rfc-analysis/analysis/data/` and plots to `rfc-analysis/analysis/plots/`.
+Reads all 20 runs and 8 `.pcap` traces under `results_20261225_192238/` and outputs CSVs to `rfc-analysis/analysis/data/` and plots to `rfc-analysis/analysis/plots/`.
 
-## Mini-RFC Build Instructions
+## PDF Build Instructions (Mini-RFC & Technical Report)
 
 Requires [Typst](https://typst.app/) `0.15+` (`typst 0.15.1` verified):
 
 ```powershell
 typst compile --root . rfc-analysis/mini-rfc/main.typ rfc-analysis/mini-rfc/RJDAP_Mini-RFC.pdf
+typst compile --root . rfc-analysis/mini-rfc/report.typ rfc-analysis/mini-rfc/RJDAP_Technical_Report.pdf
+typst compile --root . rfc-analysis/mini-rfc/slides.typ rfc-analysis/mini-rfc/RJDAP_Presentation.pdf
 ```

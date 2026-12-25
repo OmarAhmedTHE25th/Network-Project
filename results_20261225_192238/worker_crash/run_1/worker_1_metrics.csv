@@ -1,0 +1,4 @@
+task_id,attempts,rto_ms_at_send,rtt_ms,compute_ms,wait_for_task_ms,gave_up
+2,1,200.0,3.343,0.072,20.749,0
+5,1,100.0,0.554,0.055,0.000,0
+9,1,100.0,0.626,0.038,0.000,0

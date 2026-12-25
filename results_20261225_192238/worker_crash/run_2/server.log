@@ -1,0 +1,45 @@
+[2026-12-25 19:24:15.844] Listening on 127.0.0.1:5005 tasks=1000
+[2026-12-25 19:24:16.953] WORKER CONNECTED worker_id=3 IP=127.0.0.1 PORT=42945
+[2026-12-25 19:24:16.955] SEND TASK_DISPATCH task_id=1 worker_id=3 payload_len=5
+[2026-12-25 19:24:16.969] WORKER CONNECTED worker_id=2 IP=127.0.0.1 PORT=41016
+[2026-12-25 19:24:16.972] SEND TASK_DISPATCH task_id=2 worker_id=2 payload_len=5
+[2026-12-25 19:24:16.974] WORKER CONNECTED worker_id=1 IP=127.0.0.1 PORT=48150
+[2026-12-25 19:24:16.976] SEND TASK_DISPATCH task_id=3 worker_id=1 payload_len=5
+[2026-12-25 19:24:16.980] RESULT task_id=1 worker_id=3 attempt_num=1 payload=FOUND,1
+[2026-12-25 19:24:16.983] SEND ACK_RESULT task_id=1
+[2026-12-25 19:24:16.986] WORKER CONNECTED worker_id=4 IP=127.0.0.1 PORT=33351
+[2026-12-25 19:24:16.993] RESULT task_id=2 worker_id=2 attempt_num=1 payload=FOUND,2
+[2026-12-25 19:24:16.996] SEND ACK_RESULT task_id=2
+[2026-12-25 19:24:16.999] RESULT task_id=3 worker_id=1 attempt_num=1 payload=FOUND,3
+[2026-12-25 19:24:17.002] SEND ACK_RESULT task_id=3
+[2026-12-25 19:24:17.866] STATUS completed=60/1000 pending=936 in_flight=4 workers=4
+[2026-12-25 19:24:18.446] SEND TASK_DISPATCH task_id=100 worker_id=3 payload_len=9
+[2026-12-25 19:24:18.492] RESULT task_id=100 worker_id=3 attempt_num=1 payload=FOUND,100
+[2026-12-25 19:24:19.840] SEND TASK_DISPATCH task_id=200 worker_id=4 payload_len=9
+[2026-12-25 19:24:19.875] STATUS completed=197/1000 pending=799 in_flight=4 workers=4
+[2026-12-25 19:24:19.878] RESULT task_id=200 worker_id=4 attempt_num=1 payload=FOUND,200
+[2026-12-25 19:24:21.267] SEND TASK_DISPATCH task_id=300 worker_id=4 payload_len=9
+[2026-12-25 19:24:21.320] RESULT task_id=300 worker_id=4 attempt_num=1 payload=FOUND,300
+[2026-12-25 19:24:21.880] STATUS completed=332/1000 pending=664 in_flight=4 workers=4
+[2026-12-25 19:24:22.119] REASSIGN task_id=15 previous_worker=1 timeout=5s
+[2026-12-25 19:24:22.856] SEND TASK_DISPATCH task_id=400 worker_id=2 payload_len=9
+[2026-12-25 19:24:22.901] RESULT task_id=400 worker_id=2 attempt_num=1 payload=FOUND,400
+[2026-12-25 19:24:23.916] STATUS completed=470/1000 pending=527 in_flight=3 workers=4
+[2026-12-25 19:24:24.441] SEND TASK_DISPATCH task_id=500 worker_id=2 payload_len=9
+[2026-12-25 19:24:24.498] RESULT task_id=500 worker_id=2 attempt_num=1 payload=FOUND,500
+[2026-12-25 19:24:25.924] STATUS completed=596/1000 pending=401 in_flight=3 workers=4
+[2026-12-25 19:24:25.928] SEND TASK_DISPATCH task_id=600 worker_id=3 payload_len=9
+[2026-12-25 19:24:25.974] RESULT task_id=600 worker_id=3 attempt_num=1 payload=FOUND,600
+[2026-12-25 19:24:27.859] SEND TASK_DISPATCH task_id=700 worker_id=4 payload_len=9
+[2026-12-25 19:24:27.909] RESULT task_id=700 worker_id=4 attempt_num=1 payload=FOUND,700
+[2026-12-25 19:24:27.958] STATUS completed=701/1000 pending=296 in_flight=3 workers=4
+[2026-12-25 19:24:29.756] SEND TASK_DISPATCH task_id=800 worker_id=3 payload_len=9
+[2026-12-25 19:24:29.812] RESULT task_id=800 worker_id=3 attempt_num=1 payload=FOUND,800
+[2026-12-25 19:24:29.971] STATUS completed=807/1000 pending=190 in_flight=3 workers=4
+[2026-12-25 19:24:31.671] SEND TASK_DISPATCH task_id=900 worker_id=4 payload_len=9
+[2026-12-25 19:24:31.723] RESULT task_id=900 worker_id=4 attempt_num=1 payload=FOUND,900
+[2026-12-25 19:24:31.992] STATUS completed=914/1000 pending=83 in_flight=3 workers=4
+[2026-12-25 19:24:33.639] SEND TASK_DISPATCH task_id=1000 worker_id=3 payload_len=11
+[2026-12-25 19:24:33.694] RESULT task_id=1000 worker_id=3 attempt_num=1 payload=FOUND,1000
+[2026-12-25 19:24:33.999] STATUS completed=1000/1000 pending=0 in_flight=0 workers=4
+[2026-12-25 19:24:34.001] ALL TASKS COMPLETED unique=1000/1000 duplicate_results=0
