@@ -1,2 +1,0 @@
-total_tasks,total_retransmissions,duplicates_resent_from_cache,gave_up_count,worker_idle_time_ms,ack_wait_ms,total_runtime_ms
-332,0,0,0,26.327,254.156,6315.108
