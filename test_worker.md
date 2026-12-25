@@ -11,7 +11,7 @@ New-Item -ItemType Directory -Force logs, results | Out-Null
 function Start-RjdapServer {
     param([string]$Name, [string[]]$Options)
     Start-Process -FilePath "python" `
-        -ArgumentList (@("-u", "mock_server.py") + $Options) `
+        -ArgumentList (@("-u", "server.py") + $Options) `
         -PassThru `
         -RedirectStandardOutput "logs\$Name-server.log" `
         -RedirectStandardError "logs\$Name-server.err"

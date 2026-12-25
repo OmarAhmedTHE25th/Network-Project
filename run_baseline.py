@@ -4,7 +4,7 @@ import time
 import os
 from datetime import datetime
 
-SERVER_SCRIPT = "mock_server.py"
+SERVER_SCRIPT = "server.py"
 WORKER_SCRIPT = "worker.py"
 TIMEOUT_SECONDS = 10
 LOG_DIR = "logs"

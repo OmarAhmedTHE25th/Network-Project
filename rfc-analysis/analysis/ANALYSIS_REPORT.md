@@ -48,5 +48,5 @@ All 8 `.pcap` captures contain `0` malformed RJDAP packets (`bad_pkts = 0`).
 
 - **PCAP truncation on fast runs:** In `baseline` and `worker_crash`, `tcpdump` captured `~890–930` of `1,000` task cycles (`~0.8–0.9 s` short of run duration) because `run_experiments.sh` kills `tcpdump` immediately after server exit without flushing (`-U` or short drain sleep). `severe_loss` and `delayed_acks` captured all `1,000` task cycles.
 - **Missing per-run worker CSVs in raw results:** `run_experiments.sh` did not copy `results/worker_*.csv` into `$RUN_DIR`, so these datasets were parsed from the 20 `server.log` + `workers.log` pairs.
-- **`task_manager.py` vs. `mock_server.py` drift:** `mock_server.py` does not import `task_manager.py` (CSV `<start>,<end>,<zeros>` payloads and `5.0 s` timeout vs. JSON payloads and `0.2 s` timeout in `task_manager.py`).
+- **`task_manager.py` vs. `server.py` drift:** `server.py` does not import `task_manager.py` (CSV `<start>,<end>,<zeros>` payloads and `5.0 s` timeout vs. JSON payloads and `0.2 s` timeout in `task_manager.py`).
 - **Residual `Compute + Overhead` bar in Fig. 3:** Calculated as `total_runtime - ack_wait - idle_wait`, so in `delayed_acks` (`9.9 s`) it includes `netem` dispatch/heartbeat/scheduling overhead outside `ack_wait_ms` alongside CPU hash compute.

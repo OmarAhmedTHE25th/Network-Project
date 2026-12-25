@@ -10,6 +10,7 @@ import time
 from collections import deque
 
 from protocol import MessageType, ProtocolError, pack_message, unpack_message
+from task_manager import TaskManager, TaskStatus
 
 
 SERVER_IP = "127.0.0.1"
@@ -86,23 +87,14 @@ def main(arguments=None):
     settings = parse_arguments(sys.argv[1:] if arguments is None else arguments)
     server_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     server_socket.settimeout(0.1)
-    tasks = {}
-    pending_tasks = deque()
+
+    tm = TaskManager(timeout_sec=settings.task_timeout)
     for task_id in range(1, settings.tasks + 1):
-        tasks[task_id] = {
-            "payload": f"{task_id},{task_id + 1},0".encode("utf-8"),
-            "status": "PENDING",
-            "worker_id": None,
-            "assigned_at": None,
-            "result": None,
-            "result_attempts": 0,
-            "dispatch_attempts": 0,
-        }
-        pending_tasks.append(task_id)
+        payload = f"{task_id},{task_id + 1},0".encode("utf-8")
+        tm.add_task(task_id, payload)
 
     workers = {}
     active_task_by_worker = {}
-    completed_task_ids = set()
     result_counts = collections.Counter()
     first_ack_handled = False
     garbage_sent = False
@@ -111,69 +103,56 @@ def main(arguments=None):
     last_result_at = None
     last_status_log = time.monotonic()
 
-    def send_dispatch(worker_id, task_id, reset_timeout=True):
+    def send_dispatch(worker_id, task, reset_timeout=True):
         address = workers[worker_id]
-        task = tasks[task_id]
         send_packet(
             server_socket,
             address,
             MessageType.TASK_DISPATCH,
-            task_id=task_id,
+            task_id=task.task_id,
             worker_id=worker_id,
-            attempt_num=task["dispatch_attempts"],
-            payload=task["payload"],
+            attempt_num=task.attempt_num,
+            payload=task.payload,
         )
-        task["dispatch_attempts"] += 1
-        task["status"] = "IN_FLIGHT"
-        task["worker_id"] = worker_id
-        if reset_timeout or task["assigned_at"] is None:
-            task["assigned_at"] = time.monotonic()
-        active_task_by_worker[worker_id] = task_id
-        if task_id <= 3 or task_id % 100 == 0:
+        # We manually track active task per worker for IDLE heartbeat logic
+        active_task_by_worker[worker_id] = task.task_id
+        if task.task_id <= 3 or task.task_id % 100 == 0:
             log(
-                f"SEND TASK_DISPATCH task_id={task_id} worker_id={worker_id} "
-                f"payload_len={len(task['payload'])}"
+                f"SEND TASK_DISPATCH task_id={task.task_id} worker_id={worker_id} "
+                f"payload_len={len(task.payload)}"
             )
 
     def dispatch_to_worker(worker_id, resend_active=False):
         active_task_id = active_task_by_worker.get(worker_id)
         if active_task_id is not None:
-            active_task = tasks[active_task_id]
+            active_task = tm.tasks.get(active_task_id)
             if (
-                active_task["status"] == "IN_FLIGHT"
-                and active_task["worker_id"] == worker_id
+                active_task
+                and active_task.status == TaskStatus.DISPATCHED
+                and active_task.worker_id == worker_id
             ):
                 if resend_active:
-                    send_dispatch(
-                        worker_id, active_task_id, reset_timeout=False
-                    )
+                    send_dispatch(worker_id, active_task, reset_timeout=False)
                 return
             del active_task_by_worker[worker_id]
 
-        while pending_tasks:
-            task_id = pending_tasks.popleft()
-            if tasks[task_id]["status"] == "PENDING":
-                send_dispatch(worker_id, task_id)
-                return
+        task = tm.get_next_pending_task(worker_id)
+        if task:
+            send_dispatch(worker_id, task)
 
     def requeue_expired_tasks():
-        now = time.monotonic()
-        for task_id, task in tasks.items():
-            if (
-                task["status"] == "IN_FLIGHT"
-                and now - task["assigned_at"] >= settings.task_timeout
-            ):
-                previous_worker = task["worker_id"]
-                if active_task_by_worker.get(previous_worker) == task_id:
-                    del active_task_by_worker[previous_worker]
-                task["status"] = "PENDING"
-                task["worker_id"] = None
-                task["assigned_at"] = None
-                pending_tasks.append(task_id)
-                log(
-                    f"REASSIGN task_id={task_id} previous_worker={previous_worker} "
-                    f"timeout={settings.task_timeout:g}s"
-                )
+        timed_out_ids = tm.check_timeouts()
+        for task_id in timed_out_ids:
+            # We don't need to manually update task status, TaskManager did it.
+            # But we might want to log it if the original mock_server did.
+            # The original mock_server logged REASSIGN here.
+            log(
+                f"REASSIGN task_id={task_id} timeout={settings.task_timeout:g}s"
+            )
+            # Find which worker had it and clear its active_task_by_worker
+            for wid, tid in list(active_task_by_worker.items()):
+                if tid == task_id:
+                    del active_task_by_worker[wid]
 
     def send_shutdown_sentinels():
         nonlocal shutdown_sent
@@ -188,9 +167,10 @@ def main(arguments=None):
                 worker_id=worker_id,
             )
         shutdown_sent = True
+        stats = tm.get_stats()
         log(
-            f"ALL TASKS COMPLETED unique={len(completed_task_ids)}/{settings.tasks} "
-            f"duplicate_results={sum(result_counts.values()) - len(completed_task_ids)}"
+            f"ALL TASKS COMPLETED unique={stats['completed_tasks']}/{settings.tasks} "
+            f"duplicate_results={stats['duplicate_results_dropped']}"
         )
 
     try:
@@ -199,21 +179,17 @@ def main(arguments=None):
             f"Listening on {settings.server_ip}:{settings.server_port} "
             f"tasks={settings.tasks}"
         )
+        print(f"DEBUG: Bound to {settings.server_ip}:{settings.server_port}", file=sys.stderr)
 
         while not shutdown_sent:
             requeue_expired_tasks()
             now = time.monotonic()
-            all_tasks_completed = len(completed_task_ids) == settings.tasks
+            all_tasks_completed = tm.all_completed()
             if now - last_status_log >= 2.0:
-                pending_count = sum(
-                    task["status"] == "PENDING" for task in tasks.values()
-                )
-                inflight_count = sum(
-                    task["status"] == "IN_FLIGHT" for task in tasks.values()
-                )
+                stats = tm.get_stats()
                 log(
-                    f"STATUS completed={len(completed_task_ids)}/{settings.tasks} "
-                    f"pending={pending_count} in_flight={inflight_count} "
+                    f"STATUS completed={stats['completed_tasks']}/{settings.tasks} "
+                    f"pending={stats['pending_tasks']} in_flight={stats['dispatched_tasks']} "
                     f"workers={len(workers)}"
                 )
                 last_status_log = now
@@ -225,10 +201,12 @@ def main(arguments=None):
                         break
                 elif shutdown_at is not None and now >= shutdown_at:
                     send_shutdown_sentinels()
+                    shutdown_sent = True
                     break
 
             try:
                 data, address = server_socket.recvfrom(1024)
+                print(f"DEBUG: received {len(data)} bytes from {address}", file=sys.stderr)
             except socket.timeout:
                 continue
             except ConnectionResetError as error:
@@ -289,18 +267,17 @@ def main(arguments=None):
             if header.msg_type != MessageType.TASK_RESULT:
                 continue
 
-            task = tasks.get(header.task_id)
-            if task is None:
+            result_counts[header.task_id] += 1
+            last_result_at = time.monotonic()
+            newly_recorded, known_task = tm.process_result(
+                header.task_id, payload, worker_id=worker_id
+            )
+
+            if not known_task:
                 log(f"IGNORE TASK_RESULT unknown_task_id={header.task_id}")
                 continue
 
-            result_counts[header.task_id] += 1
-            task["result_attempts"] += 1
-            last_result_at = time.monotonic()
-            if header.task_id not in completed_task_ids:
-                completed_task_ids.add(header.task_id)
-                task["status"] = "COMPLETED"
-                task["result"] = payload
+            if newly_recorded:
                 if active_task_by_worker.get(worker_id) == header.task_id:
                     del active_task_by_worker[worker_id]
                 if header.task_id <= 3 or header.task_id % 100 == 0:
@@ -363,7 +340,7 @@ def main(arguments=None):
                 log(f"SEND ACK_RESULT task_id={header.task_id}")
 
             dispatch_to_worker(worker_id)
-            if len(completed_task_ids) == settings.tasks:
+            if tm.all_completed():
                 shutdown_at = time.monotonic() + 0.25
 
         return 0

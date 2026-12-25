@@ -2,7 +2,7 @@
 
 set -u
 
-SERVER_SCRIPT="mock_server.py"
+SERVER_SCRIPT="server.py"
 WORKERS_SCRIPT="run_workers.py"
 IFACE="lo"
 PORT=5005

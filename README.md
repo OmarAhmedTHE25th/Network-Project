@@ -27,7 +27,7 @@ https://drive.google.com/file/d/14cq0d-UiGhicM93jtcteEgzy4XjyrP86/view
                      and message type definitions (JOIN, HEARTBEAT, DISPATCH, RESULT, ACK).
 - task_manager.py  : Server-side task state machine (PENDING -> IN_FLIGHT -> COMPLETED)
                      with timeout tracking and duplicate suppression.
-- mock_server.py   : Phase 2 UDP server supporting multiple concurrent workers,
+- server.py        : Phase 2 UDP server supporting multiple concurrent workers,
                      dynamic task generation, and fault injection.
 - worker.py        : UDP worker client with WORKER_JOIN handshake, adaptive RTO 
                      estimation, heartbeat signaling, and metrics collection.
@@ -46,7 +46,7 @@ Run the automated baseline script from the project root directory:
     python run_baseline.py
 
 What this does:
-1. Launches mock_server.py on 127.0.0.1:5005.
+1. Launches server.py on 127.0.0.1:5005.
 2. Launches worker.py (worker_id=1) and initiates the WORKER_JOIN -> TASK_DISPATCH
    -> TASK_RESULT -> ACK_RESULT exchange over UDP.
 3. Saves timestamped execution logs into the `logs/` directory:
@@ -57,13 +57,13 @@ What this does:
 
 Option B — Manual Two-Terminal Execution & Fault Simulation:
 Terminal 1 (Start the Server):
-    python mock_server.py
+    python server.py
 
 Optional fault-injection flags for testing reliability in Terminal 1:
-    python mock_server.py --drop-first-ack    # Drops 1st ACK to verify worker retry
-    python mock_server.py --wrong-ack-first   # Sends mismatched task_id ACK first
-    python mock_server.py --never-ack         # Tests worker max retry limit (5)
-    python mock_server.py --send-garbage      # Sends malformed bytes to test CRC/header check
+    python server.py --drop-first-ack    # Drops 1st ACK to verify worker retry
+    python server.py --wrong-ack-first   # Sends mismatched task_id ACK first
+    python server.py --never-ack         # Tests worker max retry limit (5)
+    python server.py --send-garbage      # Sends malformed bytes to test CRC/header check
 
 Terminal 2 (Start the Worker):
     python worker.py [worker_id] [server_ip] [server_port]
