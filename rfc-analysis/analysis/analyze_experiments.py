@@ -61,7 +61,7 @@ COMPLETED_RE = re.compile(
     r"ALL TASKS COMPLETED unique=(\d+)/(\d+) duplicate_results=(\d+)"
 )
 REASSIGN_RE = re.compile(
-    r"REASSIGN task_id=(\d+) previous_worker=(\d+) timeout=([\d.]+)s"
+    r"REASSIGN task_id=(\d+)(?: previous_worker=(\d+|None))? timeout=([\d.]+)s"
 )
 DUP_RE = re.compile(r"DUPLICATE TASK_RESULT task_id=(\d+) attempt_num=(\d+)")
 STATUS_RE = re.compile(
@@ -90,6 +90,7 @@ def parse_server_log(path: Path) -> dict[str, Any]:
     dup_reported = 0
     dup_lines = 0
     reassign_count = 0
+    reassigned_task_ids: list[int] = []
     status_rows: list[dict[str, Any]] = []
     connected_workers: set[int] = set()
 
@@ -110,6 +111,7 @@ def parse_server_log(path: Path) -> dict[str, Any]:
         rm = REASSIGN_RE.search(msg)
         if rm:
             reassign_count += 1
+            reassigned_task_ids.append(int(rm.group(1)))
             continue
 
         dm = DUP_RE.search(msg)
@@ -151,6 +153,7 @@ def parse_server_log(path: Path) -> dict[str, Any]:
         "duplicate_results_dropped": dup_reported,
         "duplicate_log_lines": dup_lines,
         "reassigned_task_count": reassign_count,
+        "reassigned_task_ids": reassigned_task_ids,
         "workers_connected": len(connected_workers),
         "status_rows": status_rows,
     }
@@ -781,11 +784,11 @@ def generate_plots(
 
 
 def write_pcap_excerpts(
-    excerpts: dict[str, list[dict[str, Any]]], out_path: Path
+    excerpts: dict[str, list[dict[str, Any]]], out_path: Path, results_dir_name: str
 ) -> None:
     lines = [
         "RJDAP Phase 2 Annotated PCAP Wire Excerpts (UDP Port 5005)",
-        "Decoded via protocol.unpack_message() from results_20261218_201438 captures.",
+        f"Decoded via protocol.unpack_message() from {results_dir_name} captures.",
         "=" * 88,
     ]
     for label, records in excerpts.items():
@@ -807,7 +810,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Analyze RJDAP Phase 2 experiments")
     parser.add_argument(
         "--results-dir",
-        default="results_20261218_201438",
+        default="results_20261225_192238",
         help="Path to raw experiment results directory",
     )
     parser.add_argument(
@@ -918,14 +921,19 @@ def main() -> int:
                     start = max(0, retry_idx - 4)
                     excerpts["Delayed ACKs Run 1 — Timeout & Retry Window"] = recs[start : start + 14]
                 elif sc == "worker_crash" and run == 1:
-                    # Show task 14 reassignment neighborhood
-                    t14 = [i for i, r in enumerate(recs) if r["task_id"] == 14]
-                    if t14:
-                        start = max(0, t14[0] - 2)
-                        excerpts["Worker Crash Run 1 — Task 14 Initial Dispatch"] = recs[start : start + 6]
-                        if len(t14) > 1:
-                            start2 = max(0, t14[-1] - 3)
-                            excerpts["Worker Crash Run 1 — Task 14 Recovery"] = recs[start2 : start2 + 8]
+                    # Show first reassigned task neighborhood from server.log
+                    target_tid = (
+                        srv["reassigned_task_ids"][0]
+                        if srv["reassigned_task_ids"]
+                        else 14
+                    )
+                    t_hits = [i for i, r in enumerate(recs) if r["task_id"] == target_tid]
+                    if t_hits:
+                        start = max(0, t_hits[0] - 2)
+                        excerpts[f"Worker Crash Run 1 - Task {target_tid} Initial Dispatch"] = recs[start : start + 6]
+                        if len(t_hits) > 1:
+                            start2 = max(0, t_hits[-1] - 3)
+                            excerpts[f"Worker Crash Run 1 - Task {target_tid} Recovery"] = recs[start2 : start2 + 8]
 
     # Scenario summary stats (min / median / max / mean / std)
     stat_metrics = [
@@ -961,7 +969,7 @@ def main() -> int:
     write_csv(data_dir / "scenario_stats.csv", list(scenario_stats_rows[0].keys()), scenario_stats_rows)
     write_csv(data_dir / "progress_timeseries.csv", list(progress_rows[0].keys()), progress_rows)
     write_csv(data_dir / "pcap_summary.csv", list(pcap_rows[0].keys()), pcap_rows)
-    write_pcap_excerpts(excerpts, data_dir / "pcap_excerpts.txt")
+    write_pcap_excerpts(excerpts, data_dir / "pcap_excerpts.txt", results_dir.name)
 
     generate_plots(runs_rows, worker_rows, progress_rows, pcap_rows, plots_dir)
 
