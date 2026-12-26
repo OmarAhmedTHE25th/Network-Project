@@ -148,7 +148,7 @@ def main(arguments=None):
                     del active_task_by_worker[wid]
             if tm.tasks[task_id].status == TaskStatus.FAILED:
                 log(
-                    f"FAILED task_id={task_id} previous_worker={previous_worker} "
+                    f"FAILED task_id={task_id}"
                     f"(max reassignments reached)"
                 )
             else:
