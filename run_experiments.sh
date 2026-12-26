@@ -55,6 +55,7 @@ for scenario in "${SCENARIOS[@]}"; do
     for run in $(seq 1 "$RUNS"); do
         RUN_DIR="$RESULTS_DIR/$scenario/run_$run"
         mkdir -p "$RUN_DIR"
+        rm -f results/worker_*.csv 2>/dev/null || true
 
         echo ""
         echo "[*] Scenario: $scenario | Run: $run/$RUNS"
@@ -64,7 +65,7 @@ for scenario in "${SCENARIOS[@]}"; do
         TCPDUMP_PID=""
         if [[ "$run" -le 2 ]] && command -v tcpdump >/dev/null 2>&1; then
             PCAP_FILE="$RUN_DIR/${scenario}_run${run}.pcap"
-            sudo tcpdump -i "$IFACE" udp port "$PORT" -w "$PCAP_FILE" >/dev/null 2>&1 &
+            sudo tcpdump -U -i "$IFACE" udp port "$PORT" -w "$PCAP_FILE" >/dev/null 2>&1 &
             TCPDUMP_PID=$!
             sleep 0.5
         fi
@@ -85,8 +86,10 @@ for scenario in "${SCENARIOS[@]}"; do
         ELAPSED=$((END_TS - START_TS))
 
         wait "$SERVER_PID" 2>/dev/null || true
+        cp results/worker_*.csv "$RUN_DIR/" 2>/dev/null || true
 
         if [[ -n "$TCPDUMP_PID" ]]; then
+            sleep 0.5
             sudo kill "$TCPDUMP_PID" 2>/dev/null || true
             wait "$TCPDUMP_PID" 2>/dev/null || true
         fi

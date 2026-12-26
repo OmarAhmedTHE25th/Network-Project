@@ -8,8 +8,6 @@ Role 2: Server Task Queue & Duplicate Suppression
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-import json
-import random
 import time
 from typing import Deque, Dict, List, Optional, Set, Tuple
 
@@ -65,29 +63,25 @@ class TaskManager:
         self,
         count: int = DEFAULT_TASK_COUNT,
         seed: int = DEFAULT_SEED,
-        range_size: int = 500,
-        target_prefix: str = "00",
+        range_size: int = 1,
+        zero_count: int = 0,
     ) -> None:
         """
-        Populate the queue with deterministic hash-range compute tasks.
-        Each payload is compact JSON that fits well within the 512-byte UDP limit.
+        Populate the queue with deterministic hash-range tasks using the
+        WORKER_CONTRACT.md UTF-8 CSV format: `<start>,<end>,<zeros>`.
         """
-        rng = random.Random(seed)
-        # Generates deterministic hash-search tasks; enqueues compact JSON payloads
+        if count < 1:
+            raise ValueError("count must be at least 1")
+        if range_size < 1:
+            raise ValueError("range_size must be at least 1")
+        if not 0 <= zero_count <= 64:
+            raise ValueError("zero_count must be between 0 and 64")
+
+        del seed  # Kept for backwards-compatible callers; ranges are deterministic.
         for task_id in range(1, count + 1):
-            start = (task_id - 1) * range_size
+            start = task_id
             end = start + range_size
-            task_seed = rng.randint(1, 1_000_000)
-            payload = json.dumps(
-                {
-                    "type": "hash_search",
-                    "seed": task_seed,
-                    "start": start,
-                    "end": end,
-                    "prefix": target_prefix,
-                },
-                separators=(",", ":"),
-            ).encode("utf-8")
+            payload = f"{start},{end},{zero_count}".encode("utf-8")
             self.add_task(task_id, payload)
 
     def get_next_pending_task(

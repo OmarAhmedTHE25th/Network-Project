@@ -1,10 +1,10 @@
 """Unit tests for Phase 2 TaskManager."""
 
-import json
 import unittest
 
 from protocol import MAX_PAYLOAD_SIZE, MessageType, pack_message, unpack_message
 from task_manager import TaskManager, TaskStatus
+from worker import parse_task
 
 
 class TestTaskManager(unittest.TestCase):
@@ -31,9 +31,9 @@ class TestTaskManager(unittest.TestCase):
             self.assertEqual(t1.attempt_num, 0)
             self.assertIsNone(t1.dispatch_time)
 
-            data = json.loads(t1.payload.decode("utf-8"))
-            self.assertEqual(data["type"], "hash_search")
-            self.assertLess(data["start"], data["end"])
+            expected_payload = f"{task_id},{task_id + 1},0".encode("utf-8")
+            self.assertEqual(t1.payload, expected_payload)
+            self.assertEqual(parse_task(t1.payload), f"FOUND,{task_id}")
 
         # Verify wire-level compatibility with protocol.py
         sample = tm1.get_next_pending_task(worker_id=1, now=1.0)

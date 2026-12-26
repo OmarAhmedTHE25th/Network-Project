@@ -1,7 +1,6 @@
 """Multi-worker RJDAP UDP mock server and fault-injection test fixture."""
 
 import argparse
-import collections
 import datetime
 import random
 import socket
@@ -88,13 +87,10 @@ def main(arguments=None):
     server_socket.settimeout(0.1)
 
     tm = TaskManager(timeout_sec=settings.task_timeout)
-    for task_id in range(1, settings.tasks + 1):
-        payload = f"{task_id},{task_id + 1},0".encode("utf-8")
-        tm.add_task(task_id, payload)
+    tm.load_tasks(count=settings.tasks)
 
     workers = {}
     active_task_by_worker = {}
-    result_counts = collections.Counter()
     first_ack_handled = False
     garbage_sent = False
     shutdown_sent = False
@@ -143,13 +139,15 @@ def main(arguments=None):
     def requeue_expired_tasks():
         timed_out_ids = tm.check_timeouts()
         for task_id in timed_out_ids:
-            log(
-                f"REASSIGN task_id={task_id} timeout={settings.task_timeout:g}s"
-            )
-            # Find which worker had it and clear its active_task_by_worker
+            previous_worker = None
             for wid, tid in list(active_task_by_worker.items()):
                 if tid == task_id:
+                    previous_worker = wid
                     del active_task_by_worker[wid]
+            log(
+                f"REASSIGN task_id={task_id} previous_worker={previous_worker} "
+                f"timeout={settings.task_timeout:g}s"
+            )
 
     def send_shutdown_sentinels():
         nonlocal shutdown_sent
@@ -263,7 +261,6 @@ def main(arguments=None):
             if header.msg_type != MessageType.TASK_RESULT:
                 continue
 
-            result_counts[header.task_id] += 1
             last_result_at = time.monotonic()
             newly_recorded, known_task = tm.process_result(
                 header.task_id, payload, worker_id=worker_id
