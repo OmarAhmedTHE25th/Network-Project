@@ -169,7 +169,7 @@ class TaskManager:
                 task.status = TaskStatus.PENDING
                 task.worker_id = None
                 task.dispatch_time = None
-                task.attempt_num = min(task.attempt_num + 1, 255)
+                task.attempt_num = min(task.attempt_num + 1, 255)  # worker handles retry attempts cap
                 self.dispatched_task_ids.remove(task_id)
                 self.pending_queue.appendleft(task_id)
                 self.reassigned_task_count += 1

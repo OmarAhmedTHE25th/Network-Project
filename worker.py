@@ -357,6 +357,7 @@ class Worker:
                     msg_type="WORKER_JOIN",
                 )
                 return False
+        return None
 
     def _write_metrics(self):
         os.makedirs(os.path.dirname(self.metrics_path), exist_ok=True)
@@ -481,7 +482,7 @@ class Worker:
                 payload_len=header.payload_len,
             )
 
-    def _wait_for_ack(self, task_id, attempt_num, send_time, timeout, can_sample):
+    def _wait_for_ack(self, task_id, send_time, timeout, can_sample):
         deadline = send_time + timeout
         while not self.stop_event.is_set():
             remaining = deadline - time.perf_counter()
@@ -571,7 +572,6 @@ class Worker:
 
             acknowledged, rtt_sample, ack_wait = self._wait_for_ack(
                 task_id,
-                attempt_num,
                 sent_at,
                 timeout,
                 can_sample=(
