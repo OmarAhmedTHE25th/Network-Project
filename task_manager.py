@@ -5,11 +5,11 @@ exactly-once duplicate result suppression, and live metrics.
 Role 2: Server Task Queue & Duplicate Suppression
 """
 
+import time
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-import time
-from typing import Deque, Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from protocol import MAX_PAYLOAD_SIZE
 
@@ -22,6 +22,7 @@ class TaskStatus(Enum):
     PENDING = "PENDING"
     DISPATCHED = "DISPATCHED"
     COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
 
 
 @dataclass
@@ -36,16 +37,20 @@ class Task:
 
 
 class TaskManager:
-    def __init__(self, timeout_sec: float = DEFAULT_TIMEOUT_SEC):
+    def __init__(
+            self,
+            timeout_sec: float = DEFAULT_TIMEOUT_SEC,
+            max_reassignments: int = 10,
+    ):
         self.timeout_sec = timeout_sec
-        self.tasks: Dict[int, Task] = {}
-        self.pending_queue: Deque[int] = deque()
-        self.dispatched_task_ids: Set[int] = set()
-        self.completed_task_ids: Set[int] = set()
-
-        # Live metrics for the server loop and CSV logger
-        self.reassigned_task_count: int = 0
-        self.duplicate_results_dropped: int = 0
+        self.max_reassignments = max_reassignments
+        self.tasks: dict[int, Task] = {}
+        self.pending_queue: deque[int] = deque()
+        self.dispatched_task_ids: set[int] = set()
+        self.completed_task_ids: set[int] = set()
+        self.failed_task_ids: set[int] = set()
+        self.reassigned_task_count = 0
+        self.duplicate_results_dropped = 0
 
     def add_task(self, task_id: int, payload: bytes) -> None:
         """Register a new task in the queue after enforcing the 512-byte UDP limit."""
@@ -163,22 +168,26 @@ class TaskManager:
                 task.status = TaskStatus.PENDING
                 task.worker_id = None
                 task.dispatch_time = None
-                task.attempt_num = min(task.attempt_num + 1, 255)  # worker handles retry attempts cap
                 self.dispatched_task_ids.remove(task_id)
-                self.pending_queue.appendleft(task_id)
-                self.reassigned_task_count += 1
+                task.attempt_num = min(task.attempt_num + 1, 255)
                 timed_out_ids.append(task_id)
-
+                if task.attempt_num >= self.max_reassignments:
+                    task.status = TaskStatus.FAILED
+                    self.failed_task_ids.add(task_id)
+                else:
+                    task.status = TaskStatus.PENDING
+                    self.pending_queue.appendleft(task_id)
+                    self.reassigned_task_count += 1
         return timed_out_ids
 
     @property
     def remaining_tasks(self) -> int:
         """Number of tasks not yet Completed."""
-        return len(self.tasks) - len(self.completed_task_ids)
+        return len(self.tasks) - len(self.completed_task_ids) - len(self.failed_task_ids)
 
     def all_completed(self) -> bool:
         """Return True if every loaded task has been completed."""
-        return 0 < len(self.tasks) == len(self.completed_task_ids)
+        return 0 < len(self.tasks) == (len(self.completed_task_ids) + len(self.failed_task_ids))
 
     def get_stats(self) -> Dict[str, int]:
         """Return live task queue and reliability counters for logging / CSV output."""
@@ -188,6 +197,7 @@ class TaskManager:
         return {
             "total_tasks": total,
             "completed_tasks": completed,
+            "failed_tasks": len(self.failed_task_ids),
             "dispatched_tasks": dispatched,
             "pending_tasks": total - completed - dispatched,
             "remaining_tasks": total - completed,

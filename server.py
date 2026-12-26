@@ -136,18 +136,26 @@ def main(arguments=None):
         if task:
             send_dispatch(worker_id, task)
 
+    # Identifies expired tasks and reassigns them by clearing worker state
     def requeue_expired_tasks():
         timed_out_ids = tm.check_timeouts()
+        # Reassigns timed-out tasks and logs status transitions
         for task_id in timed_out_ids:
             previous_worker = None
             for wid, tid in list(active_task_by_worker.items()):
                 if tid == task_id:
                     previous_worker = wid
                     del active_task_by_worker[wid]
-            log(
-                f"REASSIGN task_id={task_id} previous_worker={previous_worker} "
-                f"timeout={settings.task_timeout:g}s"
-            )
+            if tm.tasks[task_id].status == TaskStatus.FAILED:
+                log(
+                    f"FAILED task_id={task_id} previous_worker={previous_worker} "
+                    f"(max reassignments reached)"
+                )
+            else:
+                log(
+                    f"REASSIGN task_id={task_id} previous_worker={previous_worker} "
+                    f"timeout={settings.task_timeout:g}s"
+                )
 
     def send_shutdown_sentinels():
         nonlocal shutdown_sent
